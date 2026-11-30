@@ -48,9 +48,15 @@ func isCleanShutdown(err error) bool {
 	}
 
 	var qErr *quic.StreamError
-	if errors.As(err, &qErr) && qErr.ErrorCode == quic.StreamErrorCode(http3.ErrCodeConnectError) && !qErr.Remote {
-		return true
+	if errors.As(err, &qErr) && !qErr.Remote {
+		switch qErr.ErrorCode {
+		case quic.StreamErrorCode(http3.ErrCodeConnectError):
+			return true
+		case quic.StreamErrorCode(http3.ErrCodeNoError):
+			return true
+		}
 	}
+
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 		return true
 	}

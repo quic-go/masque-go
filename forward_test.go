@@ -164,16 +164,18 @@ func TestCapsulesToUDPErrors(t *testing.T) {
 }
 
 type failingDatagramStream struct {
-	sendErr   error
-	recvErr   error
-	closeOnce sync.Once
-	closed    chan struct{}
+	sendErr    error
+	recvErr    error
+	cancelCode quic.StreamErrorCode
+	closeOnce  sync.Once
+	closed     chan struct{}
 }
 
 func (s *failingDatagramStream) SendDatagram([]byte) error { return s.sendErr }
 func (s *failingDatagramStream) Close() error              { return nil }
-func (s *failingDatagramStream) CancelRead(quic.StreamErrorCode) {
+func (s *failingDatagramStream) CancelRead(code quic.StreamErrorCode) {
 	s.closeOnce.Do(func() {
+		s.cancelCode = code
 		close(s.closed)
 	})
 }
@@ -182,7 +184,7 @@ func (s *failingDatagramStream) ReceiveDatagram(context.Context) ([]byte, error)
 		return nil, s.recvErr
 	}
 	<-s.closed
-	return nil, io.EOF
+	return nil, &quic.StreamError{ErrorCode: s.cancelCode, Remote: false}
 }
 
 func TestProxiedPacketConnPropagatesDatagramSendError(t *testing.T) {
@@ -220,10 +222,10 @@ func TestProxiedPacketConnPropagatesOutgoingDatagramError(t *testing.T) {
 	conn := masque.ProxiedPacketConn(str, reqWriter, rspReader, nil, nil)
 	defer conn.Close()
 
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 	_, err := conn.WriteTo([]byte("hello"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5678})
 	require.NoError(t, err)
 
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 	_, _, err = conn.ReadFrom(make([]byte, 1500))
 	require.ErrorIs(t, err, wantErr)
 }
@@ -243,10 +245,10 @@ func TestProxiedPacketConnPropagatesCapsuleWriteError(t *testing.T) {
 	conn := masque.ProxiedPacketConn(nil, failingWriteCloser{err: wantErr}, rspReader, nil, nil)
 	defer conn.Close()
 
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 	_, err := conn.WriteTo([]byte("hello"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5678})
 	require.NoError(t, err)
 
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 	_, _, err = conn.ReadFrom(make([]byte, 1500))
 	require.ErrorIs(t, err, wantErr)
 }
