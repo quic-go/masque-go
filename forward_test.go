@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,21 +164,25 @@ func TestCapsulesToUDPErrors(t *testing.T) {
 }
 
 type failingDatagramStream struct {
-	recvErr error
-	closed  chan struct{}
+	sendErr   error
+	recvErr   error
+	closeOnce sync.Once
+	closed    chan struct{}
 }
 
-func (s *failingDatagramStream) SendDatagram([]byte) error { return nil }
+func (s *failingDatagramStream) SendDatagram([]byte) error { return s.sendErr }
 func (s *failingDatagramStream) Close() error              { return nil }
 func (s *failingDatagramStream) CancelRead(quic.StreamErrorCode) {
-	select {
-	case <-s.closed:
-	default:
+	s.closeOnce.Do(func() {
 		close(s.closed)
-	}
+	})
 }
 func (s *failingDatagramStream) ReceiveDatagram(context.Context) ([]byte, error) {
-	return nil, s.recvErr
+	if s.recvErr != nil {
+		return nil, s.recvErr
+	}
+	<-s.closed
+	return nil, io.EOF
 }
 
 func TestProxiedPacketConnPropagatesDatagramSendError(t *testing.T) {
@@ -197,6 +202,29 @@ func TestProxiedPacketConnPropagatesDatagramSendError(t *testing.T) {
 
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
 	_, _, err := conn.ReadFrom(make([]byte, 1500))
+	require.ErrorIs(t, err, wantErr)
+}
+
+func TestProxiedPacketConnPropagatesOutgoingDatagramError(t *testing.T) {
+	rspReader, rspWriter := io.Pipe()
+	defer rspWriter.Close()
+	reqReader, reqWriter := io.Pipe()
+	defer reqReader.Close()
+
+	wantErr := errors.New("datagram send failed")
+	str := &failingDatagramStream{
+		sendErr: wantErr,
+		closed:  make(chan struct{}),
+	}
+
+	conn := masque.ProxiedPacketConn(str, reqWriter, rspReader, nil, nil)
+	defer conn.Close()
+
+	_, err := conn.WriteTo([]byte("hello"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5678})
+	require.NoError(t, err)
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
+	_, _, err = conn.ReadFrom(make([]byte, 1500))
 	require.ErrorIs(t, err, wantErr)
 }
 

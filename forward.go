@@ -41,7 +41,12 @@ type DatagramSendReceiver interface {
 var _ DatagramSendReceiver = &http3.Stream{}
 var _ DatagramSendReceiver = &http3.RequestStream{}
 
-func isCleanShutdownError(err error) bool {
+func isCleanShutdown(err error) bool {
+	// No error means we're happy
+	if err == nil {
+		return true
+	}
+
 	var qErr *quic.StreamError
 	if errors.As(err, &qErr) && qErr.ErrorCode == quic.StreamErrorCode(http3.ErrCodeConnectError) && !qErr.Remote {
 		return true
@@ -71,15 +76,16 @@ func forwardUDP(str DatagramSendReceiver, w io.WriteCloser, r io.ReadCloser, con
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := proxyConnReceive(conn, str); err != nil && !isCleanShutdownError(err) {
+			if err := proxyConnReceive(conn, str); !isCleanShutdown(err) {
 				log.Printf("proxying %s to datagrams stopped: %v", conn.RemoteAddr(), err)
+				writeErr = err
 			}
 			r.Close()
 			str.CancelRead(quic.StreamErrorCode(http3.ErrCodeNoError))
 		}()
 		go func() {
 			defer wg.Done()
-			if err := proxyConnSend(conn, http3DatagramReceiver{str}); err != nil && !isCleanShutdownError(err) {
+			if err := proxyConnSend(conn, http3DatagramReceiver{str}); !isCleanShutdown(err) {
 				log.Printf("proxying datagrams to %s failed: %v", conn.RemoteAddr(), err)
 				sendErr = err
 			}
@@ -88,13 +94,13 @@ func forwardUDP(str DatagramSendReceiver, w io.WriteCloser, r io.ReadCloser, con
 			conn.Close()
 		}()
 		// discard all capsules sent on the request stream
-		if err := skipCapsules(r); err != nil && !isCleanShutdownError(err) && !errors.Is(err, io.EOF) {
+		if err := skipCapsules(r); !isCleanShutdown(err) && !errors.Is(err, io.EOF) {
 			log.Printf("reading from request stream failed: %v", err)
 			readErr = err
 		}
 	} else {
 		wg.Go(func() {
-			if err := udpToCapsules(w, conn); err != nil && !isCleanShutdownError(err) {
+			if err := udpToCapsules(w, conn); !isCleanShutdown(err) {
 				log.Printf("writing to HTTP stream failed: %v", err)
 				writeErr = err
 			}
@@ -102,7 +108,7 @@ func forwardUDP(str DatagramSendReceiver, w io.WriteCloser, r io.ReadCloser, con
 		})
 
 		// The remote peer can always choose to send capsules.
-		if err := capsulesToUDP(conn, r); err != nil && !isCleanShutdownError(err) {
+		if err := capsulesToUDP(conn, r); !isCleanShutdown(err) {
 			log.Printf("reading from HTTP stream failed: %v", err)
 			readErr = err
 		}
