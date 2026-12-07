@@ -149,6 +149,10 @@ func (s *Proxy) ProxyConnectedSocket(w http.ResponseWriter, _ *ProxyRequest, con
 
 	// Sending the response header might block on flow control,
 	// so this must not be done while holding the mutex.
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		conn.Close()
+		return err
+	}
 	str := w.(http3.HTTPStreamer).HTTPStream()
 	entry := proxyEntry{str: str, conn: conn}
 
