@@ -31,11 +31,7 @@ func setupProxiedConn(t *testing.T) (*http3.Stream, net.PacketConn) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/masque", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		str, err := w.(http3.HTTPStreamer).HTTPStream()
-		if err != nil {
-			t.Error(err)
-			return
-		}
+		str := w.(http3.HTTPStreamer).HTTPStream()
 		strChan <- str
 	})
 	server := http3.Server{
