@@ -24,6 +24,10 @@ func scaleDuration(d time.Duration) time.Duration {
 	return d
 }
 
+type wrappedResponseWriter struct{ http.ResponseWriter }
+
+func (w *wrappedResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // newRequest creates a server-side CONNECT-UDP request.
 func newRequest(target string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
@@ -172,5 +176,30 @@ func TestProxyingCanceledContext(t *testing.T) {
 		require.NoError(t, err)
 		require.ErrorIs(t, p.ProxyConnectedSocket(ctx, rec, req, conn), context.Canceled)
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
+}
+
+func TestProxyRequiresHTTP3(t *testing.T) {
+	p := masque.Proxy{}
+	r := newRequest("https://localhost:1234/masque?h=localhost&p=1234")
+	req, err := masque.ParseProxyRequest(r, uritemplate.MustNew("https://localhost:1234/masque?h={target_host}&p={target_port}"))
+	require.NoError(t, err)
+
+	t.Run("proxying", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		require.EqualError(t, p.Proxy(context.Background(), rec, req), "masque: not an HTTP/3 ResponseWriter")
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Empty(t, rec.Header().Get(http3.CapsuleProtocolHeader))
+	})
+
+	t.Run("proxying connected socket", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		require.NoError(t, err)
+		err = p.ProxyConnectedSocket(context.Background(), &wrappedResponseWriter{rec}, req, conn)
+		require.EqualError(t, err, "masque: not an HTTP/3 ResponseWriter")
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Empty(t, rec.Header().Get(http3.CapsuleProtocolHeader))
+		require.ErrorIs(t, conn.Close(), net.ErrClosed)
 	})
 }
