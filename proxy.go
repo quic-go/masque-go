@@ -123,13 +123,19 @@ func (s *Proxy) ProxyConnectedSocket(ctx context.Context, w http.ResponseWriter,
 		return err
 	}
 
+	h3w, ok := unwrapHTTP3(w)
+	if !ok {
+		conn.Close()
+		w.WriteHeader(http.StatusInternalServerError)
+		return errors.New("masque: not an HTTP/3 ResponseWriter")
+	}
 	w.Header().Set(http3.CapsuleProtocolHeader, capsuleProtocolHeaderValue)
 	w.WriteHeader(http.StatusOK)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		conn.Close()
 		return err
 	}
-	str := w.(http3.HTTPStreamer).HTTPStream()
+	str := h3w.HTTPStream()
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -157,6 +163,20 @@ func (s *Proxy) ProxyConnectedSocket(ctx context.Context, w http.ResponseWriter,
 	conn.Close()
 	wg.Wait()
 	return nil
+}
+
+// unwrapHTTP3 follows w's Unwrap chain to the HTTP/3 ResponseWriter.
+func unwrapHTTP3(w http.ResponseWriter) (http3.HTTPStreamer, bool) {
+	for {
+		if h3w, ok := w.(http3.HTTPStreamer); ok {
+			return h3w, true
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil, false
+		}
+		w = u.Unwrap()
+	}
 }
 
 func (s *Proxy) proxyConnSend(ctx context.Context, conn *net.UDPConn, str *http3.Stream) error {

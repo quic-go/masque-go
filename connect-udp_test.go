@@ -75,7 +75,8 @@ func testProxyToIP(t *testing.T, addr *net.UDPAddr) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		proxy.Proxy(r.Context(), w, req)
+		// wrap the ResponseWriter, like middleware does
+		proxy.Proxy(r.Context(), &wrappedResponseWriter{w}, req)
 	})
 	go func() {
 		if err := server.Serve(conn); err != nil {
