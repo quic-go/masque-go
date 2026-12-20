@@ -62,8 +62,6 @@ func dnsErrorToProxyStatus(proxyStatus *httpsfv.Item, dnsError *net.DNSError) {
 // For more control over the UDP socket, use ProxyConnectedSocket.
 // Applications may add custom header fields to the response header,
 // but MUST NOT call WriteHeader on the http.ResponseWriter.
-// Middleware may wrap the http.ResponseWriter if the wrapper has an
-// Unwrap method returning the original one, see [http.ResponseController].
 // It returns when the client closes the request stream, or when the context is canceled.
 func (s *Proxy) Proxy(ctx context.Context, w http.ResponseWriter, r *ProxyRequest) error {
 	if err := context.Cause(ctx); err != nil {
@@ -116,9 +114,7 @@ func (s *Proxy) Proxy(ctx context.Context, w http.ResponseWriter, r *ProxyReques
 // ProxyConnectedSocket proxies a request on a connected UDP socket.
 // Applications may add custom header fields such as Proxy-Status
 // to the response header, but MUST NOT call WriteHeader on the
-// http.ResponseWriter. Middleware may wrap the http.ResponseWriter if the
-// wrapper has an Unwrap method returning the original one, see
-// [http.ResponseController]. It closes the connection before returning.
+// http.ResponseWriter. It closes the connection before returning.
 // It returns when the client closes the request stream, or when the context is canceled.
 func (s *Proxy) ProxyConnectedSocket(ctx context.Context, w http.ResponseWriter, _ *ProxyRequest, conn *net.UDPConn) error {
 	if err := context.Cause(ctx); err != nil {
